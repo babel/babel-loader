@@ -1,5 +1,6 @@
 import test from "node:test";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { bundlers } from "./helpers/bundlers.js";
@@ -200,6 +201,60 @@ function defineCacheTests(bundler) {
     await bundler.compileAsync(config);
     const files = fs.readdirSync(context.cacheDirectory);
     assert.ok(files.length > 0);
+  });
+
+  test("should fall back to os.tmpdir() when the default cache directory cannot be created", async t => {
+    // A regular file where the cache folder should be makes mkdir fail on
+    // every platform, which triggers the os.tmpdir() fallback.
+    fs.mkdirSync(path.dirname(defaultCacheDir), { recursive: true });
+    fs.writeFileSync(defaultCacheDir, "");
+    t.after(() => fs.rmSync(defaultCacheDir, { force: true }));
+
+    const listTmpCacheFiles = () =>
+      fs.readdirSync(os.tmpdir()).filter(file => CACHE_FILE_REGEX.test(file));
+    const existing = new Set(listTmpCacheFiles());
+    const listCreatedTmpCacheFiles = () =>
+      listTmpCacheFiles().filter(file => !existing.has(file));
+    t.after(() => {
+      for (const file of listCreatedTmpCacheFiles()) {
+        fs.rmSync(path.join(os.tmpdir(), file), { force: true });
+      }
+    });
+
+    const config = Object.assign({}, globalConfig, {
+      output: {
+        path: context.directory,
+        // Node's crypto hashes throw when digest() is called twice, unlike
+        // the wasm md4/xxhash64 hashes, which reset after digest().
+        hashFunction: "sha256",
+      },
+      module: {
+        rules: [
+          {
+            test: /\.jsx?/,
+            loader: babelLoader,
+            exclude: /node_modules/,
+            options: {
+              cacheDirectory: true,
+              // Unique per run, so the cache files in os.tmpdir() are new.
+              cacheIdentifier: `tmpdir-fallback-${bundler.name}-${process.pid}-${Date.now()}`,
+              presets: ["@babel/preset-env"],
+            },
+          },
+        ],
+      },
+    });
+
+    let stats = await bundler.compileAsync(config);
+    assert.equal(stats.compilation.errors.length, 0);
+    assert.equal(stats.compilation.warnings.length, 0);
+    assert.strictEqual(listCreatedTmpCacheFiles().length, 3);
+
+    // The second build reads the cache files from os.tmpdir().
+    stats = await bundler.compileAsync(config);
+    assert.equal(stats.compilation.errors.length, 0);
+    assert.equal(stats.compilation.warnings.length, 0);
+    assert.strictEqual(listCreatedTmpCacheFiles().length, 3);
   });
 
   test("should have one file per module", async () => {
