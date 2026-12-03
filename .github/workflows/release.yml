@@ -1,0 +1,108 @@
+name: Release
+
+# Stages the package on npm when a version tag is pushed. A maintainer then
+# publishes it with 2FA:
+#
+#     npm stage list babel-loader
+#     npm stage approve <stage-id>
+#
+# This uses trusted publishing, which must allow staged publishes from this
+# workflow:
+#
+#     npm trust github babel-loader --file release.yml \
+#       --repo babel/babel-loader --allow-stage-publish
+#
+# A tag push runs the release.yml of the tagged commit, so releases from
+# branches without this file (8.x, 9.x) still have to be published manually.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  # Installs, builds and tests without access to the npm OIDC token, so that
+  # dependency code never runs in a job that can publish.
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    outputs:
+      dist-tag: ${{ steps.dist-tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v3
+        with:
+          persist-credentials: false
+      # No dependency cache: the release is built from a clean install.
+      - uses: actions/setup-node@v3
+        with:
+          node-version: 26
+          check-latest: true
+      - name: Check that the tag matches the package version
+        id: version
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # Pre-releases are staged with `next`, and releases for an older major
+      # with `latest-<major>`, as `latest` must not point to them. Any other
+      # release that is not newer than `latest` is refused.
+      - name: Determine the dist-tag
+        id: dist-tag
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          latest="$(npm view babel-loader dist-tags.latest)"
+          newest="$(printf '%s\n' "$latest" "$VERSION" | sort -V | tail -n 1)"
+          if [[ "$VERSION" == *-* ]]; then
+            tag=next
+          elif [ "$VERSION" != "$latest" ] && [ "$newest" = "$VERSION" ]; then
+            tag=latest
+          elif [ "${VERSION%%.*}" -lt "${latest%%.*}" ]; then
+            tag="latest-${VERSION%%.*}"
+          else
+            echo "::error::$VERSION is not newer than latest ($latest) and not on an older major; stage it manually with an explicit dist-tag"
+            exit 1
+          fi
+          echo "Using dist-tag $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - run: yarn install --immutable
+      - run: yarn run clean && yarn run build
+      # Test the exact build that is about to be staged.
+      - run: yarn test-only
+      - run: mkdir dist && npm pack --pack-destination dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: dist/*.tgz
+          if-no-files-found: error
+
+  stage:
+    name: Stage publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Exchanged for a short-lived npm token by trusted publishing, and used
+      # to sign the provenance attestation.
+      id-token: write
+    steps:
+      # Node.js 26 bundles an npm that has `npm stage`; `check-latest` avoids
+      # an older 26.x cached on the runner.
+      - uses: actions/setup-node@v3
+        with:
+          node-version: 26
+          check-latest: true
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: dist
+      - run: npm stage publish dist/*.tgz --provenance --tag "$DIST_TAG"
+        env:
+          DIST_TAG: ${{ needs.build.outputs.dist-tag }}
