@@ -32,11 +32,11 @@ jobs:
     outputs:
       dist-tag: ${{ steps.dist-tag.outputs.tag }}
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # No dependency cache: the release is built from a clean install.
-      - uses: actions/setup-node@v3
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
           check-latest: true
@@ -94,7 +94,7 @@ jobs:
     steps:
       # Node.js 26 bundles an npm that has `npm stage`; `check-latest` avoids
       # an older 26.x cached on the runner.
-      - uses: actions/setup-node@v3
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
           check-latest: true
