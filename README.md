@@ -99,6 +99,43 @@ This loader also supports the following loader-specific option:
 
 * `metadataSubscribers`: Default `[]`. Takes an array of context function names. E.g. if you passed ['myMetadataPlugin'], you'd assign a subscriber function to `context.myMetadataPlugin` within your webpack plugin's hooks & that function will be called with `metadata`. See [`./test/metadata.test.js`](./test/metadata.test.js) for an example.
 
+#### Passing options to a custom preset
+
+A preset listed in `options.presets` can be configured by placing its options in the same tuple. Babel passes that object to the preset function as its second argument:
+
+```javascript
+// babel-preset-my-preset.js
+module.exports = function (api, options) {
+  return {
+    presets: [
+      ["@babel/preset-env", { targets: options.targets }],
+    ],
+  };
+};
+```
+
+```javascript
+// webpack.config.js
+module.exports = {
+  module: {
+    rules: [
+      {
+        test: /\.m?js$/,
+        exclude: /node_modules/,
+        use: {
+          loader: "babel-loader",
+          options: {
+            presets: [
+              ["babel-preset-my-preset", { targets: { esmodules: true } }],
+            ],
+          },
+        },
+      },
+    ],
+  },
+};
+```
+
 ## Troubleshooting
 
 ### Enable debug mode logging
