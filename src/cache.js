@@ -203,6 +203,14 @@ const handleCache = async function (directory, params, cacheFilename) {
     logger.debug(`no result from Babel transform, skipping cache write`);
     return null;
   }
+  // The cache key contains resolved plugin and preset paths, not their contents.
+  const { plugins = [], presets = [] } = params.options ?? {};
+  for (const item of [...plugins, ...presets]) {
+    const file = item.file && item.file.resolved;
+    if (file && !file.includes(`${path.sep}node_modules${path.sep}`)) {
+      result.externalDependencies.push([file]);
+    }
+  }
   await addTimestamps(result.externalDependencies, getFileTimestamp);
 
   try {

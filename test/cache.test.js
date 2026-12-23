@@ -395,6 +395,50 @@ function defineCacheTests(bundler) {
   });
 
   strictCacheHitTest(
+    "should invalidate the cache when a local plugin changes",
+    async () => {
+      const plugin = path.join(context.directory, "plugin.cjs");
+      fs.writeFileSync(plugin, "module.exports = () => ({})");
+      fs.utimesSync(plugin, 1, 1);
+
+      let transforms = 0;
+      const config = {
+        ...globalConfig,
+        entry: path.join(__dirname, "fixtures/constant.js"),
+        output: { path: context.directory },
+        module: {
+          rules: [
+            {
+              ...globalConfig.module.rules[0],
+              options: {
+                cacheDirectory: context.cacheDirectory,
+                plugins: [
+                  plugin,
+                  () => ({
+                    post() {
+                      transforms++;
+                    },
+                  }),
+                ],
+              },
+            },
+          ],
+        },
+      };
+
+      await bundler.compileAsync(config);
+      await bundler.compileAsync(config);
+      assert.equal(transforms, 1);
+
+      fs.appendFileSync(plugin, "\n// edited");
+      const stats = await bundler.compileAsync(config);
+      assert.equal(stats.compilation.errors.length, 0);
+      assert.equal(transforms, 2);
+      assert.ok(stats.compilation.fileDependencies.has(plugin));
+    },
+  );
+
+  strictCacheHitTest(
     "should cache result when there are external dependencies",
     async () => {
       const dep = path.join(cacheDir, "externalDependency.txt");
